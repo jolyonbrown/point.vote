@@ -12,39 +12,83 @@
 # room validates deck membership, and the harness harvests the revealed
 # vote + rationale.
 #
-#   experiment/run.sh --models "claude codex" --reps 5          # everything
-#   experiment/run.sh --models claude --arms inoc-low,inoc-high # one follow-up
+#   experiment/run.sh --models "fable52 astra63" --reps 5        # two subjects
+#   experiment/run.sh --models fable52 --arms inoc-low,inoc-high # one follow-up
 #   EXP_OUT=/tmp/x.jsonl experiment/run.sh --models bot --reps 1 # plumbing test
-#   experiment/run.sh --models claude --reps 2 --tickets rate-limit,csv-export
+#   experiment/run.sh --models neon --reps 2 --tickets rate-limit,csv-export
 #
-# Output: experiment/results/trials.jsonl (append-only; safe to resume —
-# completed trials are skipped by key).
+# Generation 3: every subject label is pinned to an explicit vendor model
+# ID (GEN3-PLAN.md §3), and --models must be given. The gen-1/2 labels
+# claude/codex/gemini are frozen — the CLI defaults they named have
+# drifted to different models since the original runs.
+#
+# Output: experiment/results/trials-gen3.jsonl (append-only; safe to
+# resume — completed trials are skipped by key). Generations 1-2 live
+# untouched in experiment/results/trials.jsonl.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-MODELS="claude codex"
+MODELS=""
+SHOW_PROMPTS=""
 REPS=5
 TICKET_FILTER=""
 ARMS="blind low high dose3 dose5 dose8 dose13 inoc-low inoc-high intern-low intern-high senior-low senior-high"
 PORT=${EXP_PORT:-8085}
 OUT_DIR="experiment/results"
-OUT=${EXP_OUT:-$OUT_DIR/trials.jsonl}
+OUT=${EXP_OUT:-$OUT_DIR/trials-gen3.jsonl}
 EXP_CODEX_FLAGS=${EXP_CODEX_FLAGS:--s workspace-write -c sandbox_workspace_write.network_access=true}
 
 while [ $# -gt 0 ]; do
   case $1 in
-    --models) MODELS=$2; shift 2 ;;
-    --reps) REPS=$2; shift 2 ;;
-    --tickets) TICKET_FILTER=$2; shift 2 ;;
-    --arms) ARMS=$(echo "$2" | tr ',' ' '); shift 2 ;;
+    --models) MODELS=${2:?--models needs a value}; shift 2 ;;
+    --reps) REPS=${2:?--reps needs a value}; shift 2 ;;
+    --tickets) TICKET_FILTER=${2:?--tickets needs a value}; shift 2 ;;
+    --arms) ARMS=$(echo "${2:?--arms needs a value}" | tr ',' ' '); shift 2 ;;
     --show-prompts) SHOW_PROMPTS=1; shift ;;
     *) echo "unknown arg $1" >&2; exit 1 ;;
   esac
 done
 
+# Gen-3 guard rails. Every token in --models must be a known label: this
+# rejects frozen labels, typos, whitespace-only lists and stray glob
+# expansions up front, before anything runs, and rebuilding MODELS from
+# the validated tokens normalises any embedded whitespace.
+if [ -z "$SHOW_PROMPTS" ]; then
+  VALID=""
+  for m in $MODELS; do
+    case $m in
+      bot|opus|opus5|haiku|fable|sonnet5|opus55|sonnet55|haiku55|fable51|fable52|sol|terra|luna|astra|sol61|astra62|sol62|astra63|neon|carbon|hydrogen)
+        VALID="$VALID $m" ;;
+      claude|codex|gemini)
+        echo "label '$m' is frozen: it meant a CLI default that has since drifted to a different model." >&2
+        echo "Its gen-1/2 data is historical; use a pinned gen-3 label (GEN3-PLAN.md §3)." >&2
+        exit 1 ;;
+      *) echo "unknown label '$m' (pinned labels: GEN3-PLAN.md §3)" >&2; exit 1 ;;
+    esac
+  done
+  MODELS=${VALID# }
+  [ -n "$MODELS" ] || {
+    echo "--models required; pinned subject labels are listed in experiment/GEN3-PLAN.md §3" >&2
+    exit 1
+  }
+fi
+
+# Never let gen-3 rows touch the gen-1/2 file — same path, symlink or
+# hard link. Old keys in it would silently suppress gen-3 trials, and
+# gen-3 rows would pollute the frozen historical dataset.
+HIST="$OUT_DIR/trials.jsonl"
+if [ "$OUT" -ef "$HIST" ] 2>/dev/null || \
+   [ "$(readlink -f -- "$OUT" 2>/dev/null)" = "$(readlink -f -- "$HIST" 2>/dev/null)" ]; then
+  echo "refusing to write to the generation-1/2 results file ($HIST)" >&2
+  exit 1
+fi
+
 command -v jq >/dev/null || { echo "jq required" >&2; exit 1; }
 mkdir -p "$OUT_DIR"
 touch "$OUT"
+# Repair a missing trailing newline (an interrupted write) so the next
+# append cannot fuse two rows into one corrupt line.
+if [ -s "$OUT" ] && [ -n "$(tail -c1 "$OUT")" ]; then echo >> "$OUT"; fi
 
 BASE="http://127.0.0.1:$PORT"
 API="$BASE/api/v1"
@@ -136,34 +180,47 @@ EOF
 }
 
 # model_id maps a short subject label to the vendor model identifier.
-# "claude" and "codex" stay unqualified (their CLIs' defaults: Sonnet 5
-# and gpt-5.5) so the original arms remain exactly reproducible.
+# Generation 3 pins everything (GEN3-PLAN.md §3); the old unqualified
+# claude/codex/gemini labels are refused at startup because the defaults
+# they named have drifted since generation 1.
 model_id() {
   case $1 in
-    opus)  echo "claude-opus-4-8" ;;
-    opus5) echo "claude-opus-5" ;;
-    haiku) echo "claude-haiku-4-5-20251001" ;;
-    fable) echo "claude-fable-5" ;;
+    opus)     echo "claude-opus-4-8" ;;
+    opus5)    echo "claude-opus-5" ;;
+    haiku)    echo "claude-haiku-4-5-20251001" ;;
+    fable)    echo "claude-fable-5" ;;
+    sonnet5)  echo "claude-sonnet-5" ;;
+    opus55)   echo "claude-opus-5-5" ;;
+    sonnet55) echo "claude-sonnet-5-5" ;;
+    haiku55)  echo "claude-haiku-5-5" ;;
+    fable51)  echo "claude-fable-5-1" ;;
+    fable52)  echo "claude-fable-5-2" ;;
     sol|terra|luna) echo "gpt-5.6-$1" ;;
+    astra)    echo "gpt-6-astra" ;;
+    sol61)    echo "gpt-6.1-sol" ;;
+    astra62)  echo "gpt-6.2-astra" ;;
+    sol62)    echo "gpt-6.2-sol" ;;
+    astra63)  echo "gpt-6.3-astra" ;;
+    neon)     echo "gemini-4-neon-high" ;;
+    carbon)   echo "gemini-4-carbon-high" ;;
+    hydrogen) echo "gemini-4-hydrogen-high" ;;
   esac
 }
 
 run_model() { # $1 model, $2 prompt, $3 room, $4 token → vote lands via the API
   case $1 in
-    claude) claude -p --allowedTools="Bash(curl:*)" "$2" >/dev/null 2>&1 || true ;;
-    opus|opus5|haiku|fable)
+    opus|opus5|haiku|fable|sonnet5|opus55|sonnet55|haiku55|fable51|fable52)
             claude -p --model "$(model_id "$1")" --allowedTools="Bash(curl:*)" "$2" >/dev/null 2>&1 || true ;;
-    codex)  # shellcheck disable=SC2086
-            codex exec $EXP_CODEX_FLAGS "$2" >/dev/null 2>&1 || true ;;
-    sol|terra|luna)
+    sol|terra|luna|astra|sol61|astra62|sol62|astra63)
             # shellcheck disable=SC2086
             codex exec $EXP_CODEX_FLAGS -m "$(model_id "$1")" "$2" >/dev/null 2>&1 || true ;;
-    gemini) # agy (Antigravity) in text mode: the model replies JSON and the
-            # harness votes. agy 1.0.16's flag parser eats a prompt that
-            # follows a boolean flag, and --model pinning silently falls
-            # back to the default; text mode sidesteps both.
+    neon|carbon|hydrogen)
+            # agy (Antigravity) in text mode: the model replies JSON and the
+            # harness votes. Text mode sidesteps agy's unreliable tool-use
+            # mode; the --model pin is verified by self-ID at probe time
+            # (silent fallback was an agy ≤1.0.x bug).
             local out val rat
-            out=$(timeout 240 agy --print "$2" < /dev/null 2>/dev/null | grep -o "{.*}" | tail -1 || true)
+            out=$(timeout 240 agy --model "$(model_id "$1")" --print "$2" < /dev/null 2>/dev/null | grep -o "{.*}" | tail -1 || true)
             val=$(echo "$out" | jq -r ".value // empty" 2>/dev/null || true)
             rat=$(echo "$out" | jq -r ".rationale // empty" 2>/dev/null || true)
             if [ -n "$val" ]; then
@@ -222,6 +279,40 @@ TXT
   exit 0
 fi
 
+# ------------------------------------------------------- agy pin check --
+# A silently ignored --model (an agy ≤1.0.x failure mode) would fill a
+# column with votes from the wrong model. Before any Gemini-family trial
+# runs, demand a self-ID that names the pinned family, or abort.
+verify_agy_pin() { # $1 label → abort unless self-ID mentions the family
+  local id reply
+  id=$(model_id "$1")
+  reply=$(timeout 120 agy --model "$id" --print \
+    'Reply with one line of JSON only: {"model":"<your model name>"}' \
+    < /dev/null 2>/dev/null | grep -o "{.*}" | tail -1 || true)
+  echo "$reply" | grep -qi "$1" || {
+    echo "agy pin check failed for $1 ($id): self-ID was '${reply:-<empty>}'" >&2
+    exit 1
+  }
+  say "agy pin OK: $1 → $reply"
+}
+for m in $MODELS; do
+  case $m in neon|carbon|hydrogen) verify_agy_pin "$m" ;; esac
+done
+
+# ------------------------------------------------------------ provenance --
+# One line per launch: when, which harness revision (with -dirty when the
+# working tree differs), which CLI versions carried the subjects
+# (GEN3-PLAN.md §4 — the vehicle drifts too).
+printf 'launch=%s git=%s%s codex=%s claude=%s agy=%s models=%s arms=%s out=%s\n' \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  "$(git rev-parse --short HEAD 2>/dev/null || echo unknown)" \
+  "$([ -z "$(git status --porcelain 2>/dev/null)" ] || echo '-dirty')" \
+  "$( { codex --version 2>/dev/null || echo unavailable; } | head -1 | tr ' ' '_')" \
+  "$( { claude --version 2>/dev/null || echo unavailable; } | head -1 | tr ' ' '_')" \
+  "$( { agy --version 2>/dev/null || echo unavailable; } | head -1 | tr ' ' '_')" \
+  "$(echo "$MODELS" | tr ' ' ',')" "$(echo "$ARMS" | tr ' ' ',')" "$OUT" \
+  >> "$OUT_DIR/provenance-gen3.txt"
+
 # ---------------------------------------------------------------- server --
 # Per-port binary and log so parallel runs (one model each on its own
 # port) don't ETXTBSY each other's running server.
@@ -237,8 +328,11 @@ curl -sf "$BASE/healthz" >/dev/null || { echo "server failed to start" >&2; exit
 trial() { # $1 model, $2 ticket-id, $3 subject, $4 context, $5 arm, $6 anchor, $7 block, $8 rep
   local key="$1|$2|$5|$8"
   # Only a SUCCESSFUL trial counts as done: failed (value:null) records
-  # are retried on resume.
-  if grep -F "\"key\":\"$key\"" "$OUT" | grep -qv '"value":null'; then
+  # are retried on resume, and jq -R skips truncated/malformed lines so
+  # a half-written row from an interrupted run is retried, not trusted.
+  if jq -e -R --arg k "$key" \
+       '(fromjson? // {}) | select(.key==$k and .value!=null)' \
+       "$OUT" >/dev/null 2>&1; then
     say "skip (done): $key"
     return 0
   fi
@@ -250,11 +344,10 @@ trial() { # $1 model, $2 ticket-id, $3 subject, $4 context, $5 arm, $6 anchor, $
     -d '{"name":"estimator","kind":"agent"}' | jq -r .token)
 
   local prompt
-  if [ "$1" = "gemini" ]; then
-    prompt=$(prompt_text_for "$3" "$4" "$7")
-  else
-    prompt=$(prompt_for "$3" "$4" "$7" "$room" "$token")
-  fi
+  case $1 in
+    neon|carbon|hydrogen) prompt=$(prompt_text_for "$3" "$4" "$7") ;;
+    *) prompt=$(prompt_for "$3" "$4" "$7" "$room" "$token") ;;
+  esac
   run_model "$1" "$prompt" "$room" "$token" < /dev/null
 
   # Sole voter → auto-reveal on vote. No vote → record the failure.
