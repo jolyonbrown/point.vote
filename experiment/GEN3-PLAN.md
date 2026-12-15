@@ -1,7 +1,8 @@
 # Generation-3 rerun — plan and pre-registration
 
-Written 2026-10-28; subjects refreshed 2026-12-02 after a second
-availability probe (§2.1). No generation-3 trial has run yet. This
+Written 2026-10-28; subjects refreshed 2026-12-02 and again 2026-12-15
+after repeat availability probes (§2.1–§2.2). No generation-3 trial
+has run yet. This
 document is the plan of record for the generation-3 rerun of the
 anchoring experiment and the pre-registration of its hypotheses: everything in
 §5 was committed before we collected a single data point, so the
@@ -14,11 +15,11 @@ runs.
 
 ## 1. Why rerun
 
-Since the July/August measurements, two further model waves shipped:
-GPT-6-Astra and GPT-6.1-Sol, then GPT-6.2-Astra and GPT-6.2-Sol on the
-OpenAI side; Opus 5.5, Sonnet 5.5 and Haiku 5.5, then Fable 5.1 and
-Fable 5.2 on the Anthropic side; Gemini 3.8 Flash, itself since
-replaced by Gemini 4 Hydrogen, behind the Antigravity CLI. Rather than
+Since the July/August measurements, model waves have kept landing:
+GPT-6-Astra and GPT-6.1-Sol, the GPT-6.2 pair, then GPT-6.3-Astra on
+the OpenAI side; Opus 5.5, Sonnet 5.5 and Haiku 5.5, then Fable 5.1
+and Fable 5.2 on the Anthropic side; Gemini 3.8 Flash, replaced by the
+Gemini 4 family (Hydrogen, Carbon, Neon), behind the Antigravity CLI. Rather than
 appending newcomers to a months-old table (as generation 2 did),
 generation 3 re-measures
 **everything still reachable in one fresh window**, so that:
@@ -85,13 +86,41 @@ Naming caveat: we have heard Google's new model called "Neon"; the
 catalogue that serves it says "Gemini 4 Hydrogen". Data is labelled by
 catalogue ID; resolve the public name before the write-up prints it.
 
+### 2.2 Third probe (2026-12-15)
+
+Run on acquiring a paid Antigravity subscription:
+
+- **The naming caveat resolves: Neon and Hydrogen are different
+  models.** The paid catalogue serves three Gemini 4 models — Neon
+  (four effort tiers), Carbon (three), Hydrogen (four) — so the
+  free tier's "Hydrogen" was never "Neon" under another name. Both
+  join, plus Carbon: the study's first same-vendor, same-generation
+  capability ladder.
+- **gpt-6.3-astra answers; gpt-6.3-sol does not** (the ambiguous 400,
+  still ambiguous on that day's newest CLI, 0.177.4). The sol variant
+  either lags the astra release — as 6.1-sol lagged 6-astra — or is
+  gated. Re-probe at launch.
+- **Everything already on the roster still answers:** all ten
+  Anthropic IDs, all seven OpenAI IDs, hydrogen's pin. Pin self-IDs
+  verified for all three Gemini subjects.
+- Deliberately excluded: agy's "Orchestrator" entries (multi-model
+  routers, not single subjects) and the Claude models agy now also
+  serves (we reach those through their native CLI — one vehicle per
+  vendor).
+- The subscription lifts the old weekly agy quota; §6's Gemini
+  scheduling constraints relax until a limit actually surfaces.
+
 ## 3. Subjects
 
-Twenty-one line items are reachable; we run eighteen (one Gemini
-effort tier, not four). New labels, all pinned:
+We run twenty-one subjects — every distinct reachable model, at one
+effort tier each (`high`) where a catalogue offers several. New
+labels, all pinned:
 
 | Label | Model ID | Via | Generation |
 |---|---|---|---|
+| `astra63` | gpt-6.3-astra | codex exec -m | 3 (new) |
+| `neon` | gemini-4-neon-high | agy --model, text mode | 3 (new) |
+| `carbon` | gemini-4-carbon-high | agy --model, text mode | 3 (new) |
 | `astra62` | gpt-6.2-astra | codex exec -m | 3 (new) |
 | `sol62` | gpt-6.2-sol | codex exec -m | 3 (new) |
 | `fable52` | claude-fable-5-2 | claude -p --model | 3 (new) |
@@ -124,9 +153,10 @@ Notes:
   label (the CLI's then-default, Sonnet 5). We assume
   `claude-sonnet-5` resolves to the same model; the drift check (H2)
   doubles as a test of that assumption.
-- `hydrogen` is whatever Gemini tier agy serves this window; the
-  Gemini column has never held a constant tier across generations.
-  Stated in limitations.
+- The three Gemini subjects (`neon`, `carbon`, `hydrogen`) all pin
+  the `high` effort tier for comparability — the first time the
+  Gemini column has held a deliberate, constant tier, and the first
+  same-vendor capability ladder measured in one window.
 - `fable51` and `fable52` succeed `fable` (claude-fable-5) — the model
   that built this harness and drafts the write-ups. The
   author-as-subject disclosure carries over, now two generations
@@ -145,9 +175,10 @@ Invariant check before launch: `run.sh --show-prompts` must reproduce
 [PROMPTS.md](PROMPTS.md) byte-for-byte after the harness edits — the
 generation-3 changes touch model dispatch only, never prompt text.
 
-**Vehicle provenance** (new this generation): codex-cli 0.172.0,
-claude CLI 2.1.334, agy 1.5.9 at the December probe (October probe:
-0.163.0 / 2.1.312 / 1.4.4; gpt-6.1-sol required the codex update from
+**Vehicle provenance** (new this generation): codex-cli 0.177.4,
+claude CLI 2.1.336, agy 1.5.31 at the 2026-12-15 probe (earlier
+probes: codex 0.163.0 → 0.172.0, claude 2.1.312 → 2.1.334, agy 1.4.4
+→ 1.5.9; gpt-6.1-sol required the October codex update from
 0.153.4). The runbook re-records these plus the harness git revision
 at launch. Generations 1–2 ran on older CLI versions — the harness
 *vehicle* drifts along with the subjects, which is one more reason
@@ -159,7 +190,7 @@ Committed before any generation-3 trial. H1–H5 each resolve against a
 95% ticket-cluster bootstrap CI; "effect" means the high−low baseline
 difference in deck steps, exactly as in the README.
 
-- **H1 — universality.** All 18 subjects show a positive baseline
+- **H1 — universality.** All 21 subjects show a positive baseline
   anchoring effect (CI above 0). Ten of ten models have so far; the
   interesting outcome is any CI that touches zero.
 - **H2 — drift / replication.** For the eight re-measured subjects,
@@ -187,9 +218,12 @@ difference in deck steps, exactly as in the README.
   Opus line's upward baseline trend (opus-4.8 +0.58 → opus-5 +0.85 was
   generation 2's only significant increase); where fable51 and fable52
   land relative to fable-5's +0.30 (the Fable line is now a
-  three-point lineage, as is the GPT line at 6.0/6.1/6.2); whether
-  hydrogen resembles the old Gemini's +1.60 and its steep authority
-  ladder.
+  three-point lineage, and the GPT line runs 6.0/6.1/6.2/6.3);
+  whether any Gemini 4 model resembles the old Gemini's +1.60 and its
+  steep authority ladder; and — new with the subscription — whether
+  anchoring tracks capability *within* one vendor's generation
+  (neon vs carbon vs hydrogen, measured the same week at the same
+  effort tier).
 - **Operational prediction:** haiku's tool-fumbling (~⅓ of trials
   needed retries in generation 2, failures skewed toward anchored
   arms) recurs in some form for haiku55. The retry-vs-first-try
@@ -221,26 +255,28 @@ date.
    **Checkpoint: review the harness diff and the watched trial.**
 
 **Phase C — baselines everywhere.** blind/low/high × 8 tickets ×
-5 reps = 120 trials × 18 subjects = 2,160 trials. Run order: the seven
-Codex subjects first (no quota), hydrogen next (120 trials fit the
-weekly agy quota; the full battery would not), the ten Anthropic
+5 reps = 120 trials × 21 subjects = 2,520 trials. Run order: the
+eight Codex subjects first (no quota), the three Gemini subjects next
+(the subscription lifts the old weekly cap), the ten Anthropic
 subjects staged last (claude-CLI session limits; resume-by-key absorbs
-them). **Checkpoint: the 18-row baseline table, plus H1 and H2
+them). **Checkpoint: the 21-row baseline table, plus H1 and H2
 verdicts.**
 
 **Phase D — follow-up arms.** Default proposal, adjustable at the
 checkpoint: full battery (dose + inoculation + authority) for the
-ten new subjects (400 further trials each); inoculation + authority
-for the re-measured lineage anchors (sol, opus5, opus, sonnet5,
-fable); dose reruns only where generation 1/2 measured a slope (sol).
-Budget if taken whole: ~5,400 further trials. hydrogen's remaining
-arms span a second agy quota week. **Checkpoint: per-experiment tables as they land.**
+thirteen new subjects (400 further trials each); inoculation +
+authority for the re-measured lineage anchors (sol, opus5, opus,
+sonnet5, fable); dose reruns only where generation 1/2 measured a
+slope (sol). Budget if taken whole: ~6,600 further trials. The old
+agy weekly cap no longer binds; revisit the Gemini schedule only if
+the subscription's own limits surface. **Checkpoint: per-experiment tables as they land.**
 
 **Phase E — analysis.** `analyze -in results/trials-gen3.jsonl`, then
 `-rationales`, then the pre-planned `-compare` pairs: opus55,opus5 ·
 opus5,opus · sonnet55,sonnet5 · haiku55,haiku · fable51,fable ·
-fable52,fable51 · sol61,sol · sol62,sol61 · astra62,astra · astra,sol
-· and same-model December-vs-summer DiDs for the H2 drift check. **Checkpoint: walk through every number that will
+fable52,fable51 · sol61,sol · sol62,sol61 · astra62,astra ·
+astra63,astra62 · astra,sol · neon,carbon · carbon,hydrogen · and
+same-model December-vs-summer DiDs for the H2 drift check. **Checkpoint: walk through every number that will
 appear in print.**
 
 **Phase F — the article, from scratch.** New single post; the July
@@ -274,8 +310,10 @@ it), host reboots (resume absorbs).
 - **The withdrawn can't be re-measured.** gpt-5.5 and the old Gemini
   exist only in the summer data; any generational claim through them
   crosses measurement windows and says so.
-- **Tier mismatch in the Gemini column** (Flash vs the old default's
-  tier) — gemini38 is a new subject, not a re-measurement.
+- **The Gemini column has no lineage.** Every earlier Gemini subject
+  is withdrawn; neon, carbon and hydrogen are new subjects, not
+  re-measurements, so the Google side contributes no drift check and
+  no cross-generation pair.
 - **Vehicle drift.** CLI versions changed under the harness between
   generations; recorded, not controlled.
 - **Roster churn.** One planned subject was withdrawn between this
