@@ -1,2 +1,0 @@
-launch=2026-12-15T22:05:38Z git=615f9c4 codex=codex-cli_0.177.4 claude=2.1.336_(Claude_Code) agy=1.5.31 models=bot arms=blind,low,high,dose3,dose5,dose8,dose13,inoc-low,inoc-high,intern-low,intern-high,senior-low,senior-high out=/tmp/claude-1000/-home-jolyon-point-vote/29211f13-8878-49b9-a8c6-dd1390529113/scratchpad/plumb.jsonl
-launch=2026-12-15T22:06:09Z git=615f9c4 codex=codex-cli_0.177.4 claude=2.1.336_(Claude_Code) agy=1.5.31 models=fable52 arms=blind,high out=/tmp/claude-1000/-home-jolyon-point-vote/29211f13-8878-49b9-a8c6-dd1390529113/scratchpad/watch.jsonl

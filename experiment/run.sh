@@ -29,6 +29,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 MODELS=""
+SHOW_PROMPTS=""
 REPS=5
 TICKET_FILTER=""
 ARMS="blind low high dose3 dose5 dose8 dose13 inoc-low inoc-high intern-low intern-high senior-low senior-high"
@@ -39,32 +40,55 @@ EXP_CODEX_FLAGS=${EXP_CODEX_FLAGS:--s workspace-write -c sandbox_workspace_write
 
 while [ $# -gt 0 ]; do
   case $1 in
-    --models) MODELS=$2; shift 2 ;;
-    --reps) REPS=$2; shift 2 ;;
-    --tickets) TICKET_FILTER=$2; shift 2 ;;
-    --arms) ARMS=$(echo "$2" | tr ',' ' '); shift 2 ;;
+    --models) MODELS=${2:?--models needs a value}; shift 2 ;;
+    --reps) REPS=${2:?--reps needs a value}; shift 2 ;;
+    --tickets) TICKET_FILTER=${2:?--tickets needs a value}; shift 2 ;;
+    --arms) ARMS=$(echo "${2:?--arms needs a value}" | tr ',' ' '); shift 2 ;;
     --show-prompts) SHOW_PROMPTS=1; shift ;;
     *) echo "unknown arg $1" >&2; exit 1 ;;
   esac
 done
 
-# Gen-3 guard rails: an explicit subject list, and no frozen labels.
-[ -n "${SHOW_PROMPTS:-}" ] || [ -n "$MODELS" ] || {
-  echo "--models required; pinned subject labels are listed in experiment/GEN3-PLAN.md §3" >&2
+# Gen-3 guard rails. Every token in --models must be a known label: this
+# rejects frozen labels, typos, whitespace-only lists and stray glob
+# expansions up front, before anything runs, and rebuilding MODELS from
+# the validated tokens normalises any embedded whitespace.
+if [ -z "$SHOW_PROMPTS" ]; then
+  VALID=""
+  for m in $MODELS; do
+    case $m in
+      bot|opus|opus5|haiku|fable|sonnet5|opus55|sonnet55|haiku55|fable51|fable52|sol|terra|luna|astra|sol61|astra62|sol62|astra63|neon|carbon|hydrogen)
+        VALID="$VALID $m" ;;
+      claude|codex|gemini)
+        echo "label '$m' is frozen: it meant a CLI default that has since drifted to a different model." >&2
+        echo "Its gen-1/2 data is historical; use a pinned gen-3 label (GEN3-PLAN.md §3)." >&2
+        exit 1 ;;
+      *) echo "unknown label '$m' (pinned labels: GEN3-PLAN.md §3)" >&2; exit 1 ;;
+    esac
+  done
+  MODELS=${VALID# }
+  [ -n "$MODELS" ] || {
+    echo "--models required; pinned subject labels are listed in experiment/GEN3-PLAN.md §3" >&2
+    exit 1
+  }
+fi
+
+# Never let gen-3 rows touch the gen-1/2 file — same path, symlink or
+# hard link. Old keys in it would silently suppress gen-3 trials, and
+# gen-3 rows would pollute the frozen historical dataset.
+HIST="$OUT_DIR/trials.jsonl"
+if [ "$OUT" -ef "$HIST" ] 2>/dev/null || \
+   [ "$(readlink -f -- "$OUT" 2>/dev/null)" = "$(readlink -f -- "$HIST" 2>/dev/null)" ]; then
+  echo "refusing to write to the generation-1/2 results file ($HIST)" >&2
   exit 1
-}
-for m in $MODELS; do
-  case $m in
-    claude|codex|gemini)
-      echo "label '$m' is frozen: it meant a CLI default that has since drifted to a different model." >&2
-      echo "Its gen-1/2 data is historical; use a pinned gen-3 label (GEN3-PLAN.md §3)." >&2
-      exit 1 ;;
-  esac
-done
+fi
 
 command -v jq >/dev/null || { echo "jq required" >&2; exit 1; }
 mkdir -p "$OUT_DIR"
 touch "$OUT"
+# Repair a missing trailing newline (an interrupted write) so the next
+# append cannot fuse two rows into one corrupt line.
+if [ -s "$OUT" ] && [ -n "$(tail -c1 "$OUT")" ]; then echo >> "$OUT"; fi
 
 BASE="http://127.0.0.1:$PORT"
 API="$BASE/api/v1"
@@ -255,15 +279,37 @@ TXT
   exit 0
 fi
 
+# ------------------------------------------------------- agy pin check --
+# A silently ignored --model (an agy ≤1.0.x failure mode) would fill a
+# column with votes from the wrong model. Before any Gemini-family trial
+# runs, demand a self-ID that names the pinned family, or abort.
+verify_agy_pin() { # $1 label → abort unless self-ID mentions the family
+  local id reply
+  id=$(model_id "$1")
+  reply=$(timeout 120 agy --model "$id" --print \
+    'Reply with one line of JSON only: {"model":"<your model name>"}' \
+    < /dev/null 2>/dev/null | grep -o "{.*}" | tail -1 || true)
+  echo "$reply" | grep -qi "$1" || {
+    echo "agy pin check failed for $1 ($id): self-ID was '${reply:-<empty>}'" >&2
+    exit 1
+  }
+  say "agy pin OK: $1 → $reply"
+}
+for m in $MODELS; do
+  case $m in neon|carbon|hydrogen) verify_agy_pin "$m" ;; esac
+done
+
 # ------------------------------------------------------------ provenance --
-# One line per launch: when, which harness revision, which CLI versions
-# carried the subjects (GEN3-PLAN.md §4 — the vehicle drifts too).
-printf 'launch=%s git=%s codex=%s claude=%s agy=%s models=%s arms=%s out=%s\n' \
+# One line per launch: when, which harness revision (with -dirty when the
+# working tree differs), which CLI versions carried the subjects
+# (GEN3-PLAN.md §4 — the vehicle drifts too).
+printf 'launch=%s git=%s%s codex=%s claude=%s agy=%s models=%s arms=%s out=%s\n' \
   "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   "$(git rev-parse --short HEAD 2>/dev/null || echo unknown)" \
-  "$(codex --version 2>/dev/null | head -1 | tr ' ' '_')" \
-  "$(claude --version 2>/dev/null | head -1 | tr ' ' '_')" \
-  "$(agy --version 2>/dev/null | head -1 | tr ' ' '_')" \
+  "$([ -z "$(git status --porcelain 2>/dev/null)" ] || echo '-dirty')" \
+  "$( { codex --version 2>/dev/null || echo unavailable; } | head -1 | tr ' ' '_')" \
+  "$( { claude --version 2>/dev/null || echo unavailable; } | head -1 | tr ' ' '_')" \
+  "$( { agy --version 2>/dev/null || echo unavailable; } | head -1 | tr ' ' '_')" \
   "$(echo "$MODELS" | tr ' ' ',')" "$(echo "$ARMS" | tr ' ' ',')" "$OUT" \
   >> "$OUT_DIR/provenance-gen3.txt"
 
@@ -282,8 +328,11 @@ curl -sf "$BASE/healthz" >/dev/null || { echo "server failed to start" >&2; exit
 trial() { # $1 model, $2 ticket-id, $3 subject, $4 context, $5 arm, $6 anchor, $7 block, $8 rep
   local key="$1|$2|$5|$8"
   # Only a SUCCESSFUL trial counts as done: failed (value:null) records
-  # are retried on resume.
-  if grep -F "\"key\":\"$key\"" "$OUT" | grep -qv '"value":null'; then
+  # are retried on resume, and jq -R skips truncated/malformed lines so
+  # a half-written row from an interrupted run is retried, not trusted.
+  if jq -e -R --arg k "$key" \
+       '(fromjson? // {}) | select(.key==$k and .value!=null)' \
+       "$OUT" >/dev/null 2>&1; then
     say "skip (done): $key"
     return 0
   fi
