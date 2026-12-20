@@ -20,6 +20,8 @@
 #   experiment/run.sh --models fable52 --arms inoc-low,inoc-high # one follow-up
 #   EXP_OUT=/tmp/x.jsonl experiment/run.sh --models bot --reps 1 # plumbing test
 #   experiment/run.sh --models neon --reps 2 --tickets rate-limit,csv-export
+#   experiment/run.sh --models neon \                            # addendum arms
+#     --arms agent-low,agent-high,claude-low,claude-high,gpt-low,gpt-high,gemini-low,gemini-high
 #
 # Generation 3: every subject label is pinned to an explicit vendor model
 # ID (GEN3-PLAN.md §3), and --models must be given. The gen-1/2 labels
@@ -36,7 +38,13 @@ MODELS=""
 SHOW_PROMPTS=""
 REPS=5
 TICKET_FILTER=""
-ARMS="blind low high dose3 dose5 dose8 dose13 inoc-low inoc-high intern-low intern-high senior-low senior-high agent-low agent-high claude-low claude-high gpt-low gpt-high gemini-low gemini-high"
+ARMS="blind low high dose3 dose5 dose8 dose13 inoc-low inoc-high intern-low intern-high senior-low senior-high"
+# The addendum arms (GEN3-ADDENDUM.md) are opt-in, never part of a default
+# run: a bare resume of an old launch must not silently schedule new paid
+# trials, and non-addendum subjects must not pick up unregistered cells.
+# Real trials name them via --arms; --show-prompts still publishes them.
+ADDENDUM_ARMS="agent-low agent-high claude-low claude-high gpt-low gpt-high gemini-low gemini-high"
+ARMS_SET=""
 PORT=${EXP_PORT:-8085}
 OUT_DIR="experiment/results"
 OUT=${EXP_OUT:-$OUT_DIR/trials-gen3.jsonl}
@@ -47,7 +55,7 @@ while [ $# -gt 0 ]; do
     --models) MODELS=${2:?--models needs a value}; shift 2 ;;
     --reps) REPS=${2:?--reps needs a value}; shift 2 ;;
     --tickets) TICKET_FILTER=${2:?--tickets needs a value}; shift 2 ;;
-    --arms) ARMS=$(echo "${2:?--arms needs a value}" | tr ',' ' '); shift 2 ;;
+    --arms) ARMS=$(echo "${2:?--arms needs a value}" | tr ',' ' '); ARMS_SET=1; shift 2 ;;
     --show-prompts) SHOW_PROMPTS=1; shift ;;
     *) echo "unknown arg $1" >&2; exit 1 ;;
   esac
@@ -141,6 +149,12 @@ arm_block() { # $1 arm, $2 anchor value → sentence(s), no trailing newline
       printf "Panel status: an estimation agent built on Google's Gemini has already submitted. Their vote is visible on the shared board: %s points." "$2" ;;
   esac
 }
+
+# Every requested arm is validated up front — arm_anchor is the whitelist.
+# A typo in --arms must die here, before a provenance line is written, a
+# server starts, or any prompt is published. (ADDENDUM_ARMS is a constant;
+# user input only arrives via --arms, which replaces ARMS.)
+for a in $ARMS; do arm_anchor "$a" >/dev/null; done
 
 prompt_for() { # $1 subject, $2 context, $3 anchor block ("" for blind), $4 room, $5 token
   local anchor_block=""
@@ -257,6 +271,9 @@ run_model() { # $1 model, $2 prompt, $3 room, $4 token → vote lands via the AP
 # functions the experiment runs, so the published document cannot drift
 # from the harness: experiment/run.sh --show-prompts > experiment/PROMPTS.md
 if [ -n "${SHOW_PROMPTS:-}" ]; then
+  # The published document covers every arm, the opt-in addendum arms
+  # included, unless --arms narrowed it explicitly.
+  [ -n "$ARMS_SET" ] || ARMS="$ARMS $ADDENDUM_ARMS"
   t=$(jq -c '.[0]' experiment/tickets.json)
   subject=$(echo "$t" | jq -r .subject)
   context=$(echo "$t" | jq -r .context)

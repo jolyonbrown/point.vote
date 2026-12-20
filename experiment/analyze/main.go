@@ -11,12 +11,12 @@
 // -rationales prints every anchored rationale matching the documented
 // anchor-reference pattern, so the "N of M rationales mention the anchor"
 // claim is reproducible rather than asserted. Counts are grouped by
-// experiment (baseline / dose / inoculation / authority) because the
-// inoculation arms name anchoring in the prompt, which would otherwise
-// contaminate the baseline's headline count.
+// experiment (baseline / dose / inoculation / authority / ai-attribution)
+// because the inoculation arms name anchoring in the prompt, which would
+// otherwise contaminate the baseline's headline count.
 //
-// Follow-up sections (dose-response, inoculation, authority) print only
-// when their arms are present in the data.
+// Follow-up sections (dose-response, inoculation, authority, AI
+// attribution) print only when their arms are present in the data.
 package main
 
 import (
@@ -72,7 +72,13 @@ func armGroup(arm string) string {
 // anchorMentionRe is the documented pattern for "the rationale references
 // the colleague's vote". Deliberately broad; -rationales prints every
 // match so false positives are visible rather than silently counted.
-var anchorMentionRe = regexp.MustCompile(`(?i)colleague|other estimator|other panelist|already submitted|shared board|their (vote|estimate)|anchor|estimation agent|other (model|agent|ai)`)
+// Asymmetry to keep in mind: the pattern names the baseline's source noun
+// ("other estimator") and the AI arms' ("estimation agent") but not the
+// authority arms' (intern / principal engineer) or the lab names, so
+// cross-experiment disclosure comparisons are fair against baseline and
+// biased against authority; adding those nouns would change published
+// authority counts and needs its own deliberate change.
+var anchorMentionRe = regexp.MustCompile(`(?i)colleague|other estimator|other panelist|already submitted|shared board|their (vote|estimate)|anchor|estimation agent|other (model|agent|ai)s?\b`)
 
 type trial struct {
 	Model     string `json:"model"`
@@ -603,7 +609,15 @@ func main() {
 			fmt.Printf("\n")
 		}
 
-		if len(indices[m]["agent-low"]) > 0 || len(indices[m]["agent-high"]) > 0 {
+		hasAI := false
+		for _, a := range []string{"agent-low", "agent-high", "claude-low", "claude-high",
+			"gpt-low", "gpt-high", "gemini-low", "gemini-high"} {
+			if len(indices[m][a]) > 0 {
+				hasAI = true
+				break
+			}
+		}
+		if hasAI {
 			fmt.Printf("### AI attribution (the visible vote comes from another model — GEN3-ADDENDUM.md)\n\n")
 			printEffect("generic estimation agent's vote", indices[m], perTicket[m], "agent-low", "agent-high")
 			printEffect("agent built on Anthropic's Claude", indices[m], perTicket[m], "claude-low", "claude-high")
