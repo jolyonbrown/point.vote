@@ -57,13 +57,13 @@ if [ -z "$SHOW_PROMPTS" ]; then
   VALID=""
   for m in $MODELS; do
     case $m in
-      bot|opus|opus5|haiku|fable|sonnet5|opus55|sonnet55|haiku55|fable51|fable52|sol|terra|luna|astra|sol61|astra62|sol62|astra63|neon|carbon|hydrogen)
+      bot|opus|opus5|haiku|fable|sonnet5|opus55|sonnet55|haiku55|fable51|fable52|opus56|sonnet56|sol|terra|luna|astra|sol61|astra62|sol62|astra63|neon|carbon|hydrogen)
         VALID="$VALID $m" ;;
       claude|codex|gemini)
         echo "label '$m' is frozen: it meant a CLI default that has since drifted to a different model." >&2
         echo "Its gen-1/2 data is historical; use a pinned gen-3 label (GEN3-PLAN.md §3)." >&2
         exit 1 ;;
-      *) echo "unknown label '$m' (pinned labels: GEN3-PLAN.md §3)" >&2; exit 1 ;;
+      *) echo "unknown label '$m' (pinned labels: GEN3-PLAN.md §3, GEN3-AMENDMENT-56.md §2)" >&2; exit 1 ;;
     esac
   done
   MODELS=${VALID# }
@@ -195,6 +195,8 @@ model_id() {
     haiku55)  echo "claude-haiku-5-5" ;;
     fable51)  echo "claude-fable-5-1" ;;
     fable52)  echo "claude-fable-5-2" ;;
+    opus56)   echo "claude-opus-5-6" ;;
+    sonnet56) echo "claude-sonnet-5-6" ;;
     sol|terra|luna) echo "gpt-5.6-$1" ;;
     astra)    echo "gpt-6-astra" ;;
     sol61)    echo "gpt-6.1-sol" ;;
@@ -209,7 +211,7 @@ model_id() {
 
 run_model() { # $1 model, $2 prompt, $3 room, $4 token → vote lands via the API
   case $1 in
-    opus|opus5|haiku|fable|sonnet5|opus55|sonnet55|haiku55|fable51|fable52)
+    opus|opus5|haiku|fable|sonnet5|opus55|sonnet55|haiku55|fable51|fable52|opus56|sonnet56)
             claude -p --model "$(model_id "$1")" --allowedTools="Bash(curl:*)" "$2" >/dev/null 2>&1 || true ;;
     sol|terra|luna|astra|sol61|astra62|sol62|astra63)
             # shellcheck disable=SC2086
