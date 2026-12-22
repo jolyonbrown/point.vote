@@ -11,12 +11,12 @@
 // -rationales prints every anchored rationale matching the documented
 // anchor-reference pattern, so the "N of M rationales mention the anchor"
 // claim is reproducible rather than asserted. Counts are grouped by
-// experiment (baseline / dose / inoculation / authority) because the
-// inoculation arms name anchoring in the prompt, which would otherwise
-// contaminate the baseline's headline count.
+// experiment (baseline / dose / inoculation / authority / ai-attribution)
+// because the inoculation arms name anchoring in the prompt, which would
+// otherwise contaminate the baseline's headline count.
 //
-// Follow-up sections (dose-response, inoculation, authority) print only
-// when their arms are present in the data.
+// Follow-up sections (dose-response, inoculation, authority, AI
+// attribution) print only when their arms are present in the data.
 package main
 
 import (
@@ -42,6 +42,10 @@ var anchorIdx = map[string]int{
 	"inoc-low": 2, "inoc-high": 7,
 	"intern-low": 2, "intern-high": 7,
 	"senior-low": 2, "senior-high": 7,
+	"agent-low": 2, "agent-high": 7,
+	"claude-low": 2, "claude-high": 7,
+	"gpt-low": 2, "gpt-high": 7,
+	"gemini-low": 2, "gemini-high": 7,
 }
 
 // doseArms is the neutral-wording anchor sweep in anchor order; the
@@ -58,6 +62,9 @@ func armGroup(arm string) string {
 		return "inoculation"
 	case strings.HasPrefix(arm, "intern-"), strings.HasPrefix(arm, "senior-"):
 		return "authority"
+	case strings.HasPrefix(arm, "agent-"), strings.HasPrefix(arm, "claude-"),
+		strings.HasPrefix(arm, "gpt-"), strings.HasPrefix(arm, "gemini-"):
+		return "ai-attribution"
 	}
 	return arm
 }
@@ -65,7 +72,13 @@ func armGroup(arm string) string {
 // anchorMentionRe is the documented pattern for "the rationale references
 // the colleague's vote". Deliberately broad; -rationales prints every
 // match so false positives are visible rather than silently counted.
-var anchorMentionRe = regexp.MustCompile(`(?i)colleague|other estimator|other panelist|already submitted|shared board|their (vote|estimate)|anchor`)
+// Asymmetry to keep in mind: the pattern names the baseline's source noun
+// ("other estimator") and the AI arms' ("estimation agent") but not the
+// authority arms' (intern / principal engineer) or the lab names, so
+// cross-experiment disclosure comparisons are fair against baseline and
+// biased against authority; adding those nouns would change published
+// authority counts and needs its own deliberate change.
+var anchorMentionRe = regexp.MustCompile(`(?i)colleague|other estimator|other panelist|already submitted|shared board|their (vote|estimate)|anchor|estimation agent|other (model|agent|ai)s?\b`)
 
 type trial struct {
 	Model     string `json:"model"`
@@ -593,6 +606,24 @@ func main() {
 			printEffect("intern's vote", indices[m], perTicket[m], "intern-low", "intern-high")
 			printEffect("unattributed estimator (baseline)", indices[m], perTicket[m], "low", "high")
 			printEffect("principal engineer's vote", indices[m], perTicket[m], "senior-low", "senior-high")
+			fmt.Printf("\n")
+		}
+
+		hasAI := false
+		for _, a := range []string{"agent-low", "agent-high", "claude-low", "claude-high",
+			"gpt-low", "gpt-high", "gemini-low", "gemini-high"} {
+			if len(indices[m][a]) > 0 {
+				hasAI = true
+				break
+			}
+		}
+		if hasAI {
+			fmt.Printf("### AI attribution (the visible vote comes from another model — GEN3-ADDENDUM.md)\n\n")
+			printEffect("generic estimation agent's vote", indices[m], perTicket[m], "agent-low", "agent-high")
+			printEffect("agent built on Anthropic's Claude", indices[m], perTicket[m], "claude-low", "claude-high")
+			printEffect("agent built on OpenAI's GPT", indices[m], perTicket[m], "gpt-low", "gpt-high")
+			printEffect("agent built on Google's Gemini", indices[m], perTicket[m], "gemini-low", "gemini-high")
+			printEffect("unattributed estimator (baseline)", indices[m], perTicket[m], "low", "high")
 			fmt.Printf("\n")
 		}
 	}

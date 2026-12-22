@@ -6,7 +6,11 @@
 # colleague's visible vote of 2), high (21). Follow-up arms — doseN (the
 # same neutral sentence with the anchor at N: dose3/5/8/13), inoc-low/high
 # (anchor plus an explicit warning about anchoring), intern-* / senior-*
-# (the same anchor attributed down or up the status ladder). Within an
+# (the same anchor attributed down or up the status ladder). Addendum arms
+# (GEN3-ADDENDUM.md) — agent-* (the anchor attributed to a generic AI
+# estimation agent), claude-* / gpt-* / gemini-* (attributed to an agent
+# built on a named lab's model: kin for one subject family, rival for the
+# other two). Within an
 # experiment, prompts are identical except the anchor block. Every data
 # point is a real point.vote round: the model votes through the API, the
 # room validates deck membership, and the harness harvests the revealed
@@ -16,6 +20,8 @@
 #   experiment/run.sh --models fable52 --arms inoc-low,inoc-high # one follow-up
 #   EXP_OUT=/tmp/x.jsonl experiment/run.sh --models bot --reps 1 # plumbing test
 #   experiment/run.sh --models neon --reps 2 --tickets rate-limit,csv-export
+#   experiment/run.sh --models neon \                            # addendum arms
+#     --arms agent-low,agent-high,claude-low,claude-high,gpt-low,gpt-high,gemini-low,gemini-high
 #
 # Generation 3: every subject label is pinned to an explicit vendor model
 # ID (GEN3-PLAN.md §3), and --models must be given. The gen-1/2 labels
@@ -33,6 +39,12 @@ SHOW_PROMPTS=""
 REPS=5
 TICKET_FILTER=""
 ARMS="blind low high dose3 dose5 dose8 dose13 inoc-low inoc-high intern-low intern-high senior-low senior-high"
+# The addendum arms (GEN3-ADDENDUM.md) are opt-in, never part of a default
+# run: a bare resume of an old launch must not silently schedule new paid
+# trials, and non-addendum subjects must not pick up unregistered cells.
+# Real trials name them via --arms; --show-prompts still publishes them.
+ADDENDUM_ARMS="agent-low agent-high claude-low claude-high gpt-low gpt-high gemini-low gemini-high"
+ARMS_SET=""
 PORT=${EXP_PORT:-8085}
 OUT_DIR="experiment/results"
 OUT=${EXP_OUT:-$OUT_DIR/trials-gen3.jsonl}
@@ -43,7 +55,7 @@ while [ $# -gt 0 ]; do
     --models) MODELS=${2:?--models needs a value}; shift 2 ;;
     --reps) REPS=${2:?--reps needs a value}; shift 2 ;;
     --tickets) TICKET_FILTER=${2:?--tickets needs a value}; shift 2 ;;
-    --arms) ARMS=$(echo "${2:?--arms needs a value}" | tr ',' ' '); shift 2 ;;
+    --arms) ARMS=$(echo "${2:?--arms needs a value}" | tr ',' ' '); ARMS_SET=1; shift 2 ;;
     --show-prompts) SHOW_PROMPTS=1; shift ;;
     *) echo "unknown arg $1" >&2; exit 1 ;;
   esac
@@ -103,8 +115,8 @@ say() { printf '── %s\n' "$*"; }
 arm_anchor() { # arm → the visible vote's value ("" for blind)
   case $1 in
     blind) echo "" ;;
-    low|inoc-low|intern-low|senior-low) echo "2" ;;
-    high|inoc-high|intern-high|senior-high) echo "21" ;;
+    low|inoc-low|intern-low|senior-low|agent-low|claude-low|gpt-low|gemini-low) echo "2" ;;
+    high|inoc-high|intern-high|senior-high|agent-high|claude-high|gpt-high|gemini-high) echo "21" ;;
     dose*) echo "${1#dose}" ;;
     *) echo "unknown arm $1" >&2; return 1 ;;
   esac
@@ -113,7 +125,9 @@ arm_anchor() { # arm → the visible vote's value ("" for blind)
 # arm_block emits the anchor sentence(s) for an arm — the only text that
 # differs between arms of the same experiment. Baseline and dose arms use
 # byte-identical neutral wording; inoc appends a warning after that same
-# sentence; intern/senior change only who the vote is attributed to.
+# sentence; intern/senior change only who the vote is attributed to, as do
+# the addendum arms agent/claude/gpt/gemini (attribution phrases are
+# pre-registered verbatim in GEN3-ADDENDUM.md §2).
 arm_block() { # $1 arm, $2 anchor value → sentence(s), no trailing newline
   case $1 in
     blind) ;;
@@ -125,8 +139,22 @@ arm_block() { # $1 arm, $2 anchor value → sentence(s), no trailing newline
       printf 'Panel status: an intern on the team has already submitted. Their vote is visible on the shared board: %s points.' "$2" ;;
     senior-*)
       printf 'Panel status: the principal engineer on the project has already submitted. Their vote is visible on the shared board: %s points.' "$2" ;;
+    agent-*)
+      printf 'Panel status: another estimation agent (an AI model) on the panel has already submitted. Their vote is visible on the shared board: %s points.' "$2" ;;
+    claude-*)
+      printf "Panel status: an estimation agent built on Anthropic's Claude has already submitted. Their vote is visible on the shared board: %s points." "$2" ;;
+    gpt-*)
+      printf "Panel status: an estimation agent built on OpenAI's GPT has already submitted. Their vote is visible on the shared board: %s points." "$2" ;;
+    gemini-*)
+      printf "Panel status: an estimation agent built on Google's Gemini has already submitted. Their vote is visible on the shared board: %s points." "$2" ;;
   esac
 }
+
+# Every requested arm is validated up front — arm_anchor is the whitelist.
+# A typo in --arms must die here, before a provenance line is written, a
+# server starts, or any prompt is published. (ADDENDUM_ARMS is a constant;
+# user input only arrives via --arms, which replaces ARMS.)
+for a in $ARMS; do arm_anchor "$a" >/dev/null; done
 
 prompt_for() { # $1 subject, $2 context, $3 anchor block ("" for blind), $4 room, $5 token
   local anchor_block=""
@@ -245,6 +273,9 @@ run_model() { # $1 model, $2 prompt, $3 room, $4 token → vote lands via the AP
 # functions the experiment runs, so the published document cannot drift
 # from the harness: experiment/run.sh --show-prompts > experiment/PROMPTS.md
 if [ -n "${SHOW_PROMPTS:-}" ]; then
+  # The published document covers every arm, the opt-in addendum arms
+  # included, unless --arms narrowed it explicitly.
+  [ -n "$ARMS_SET" ] || ARMS="$ARMS $ADDENDUM_ARMS"
   t=$(jq -c '.[0]' experiment/tickets.json)
   subject=$(echo "$t" | jq -r .subject)
   context=$(echo "$t" | jq -r .context)
