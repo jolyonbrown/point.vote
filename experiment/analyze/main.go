@@ -107,6 +107,17 @@ func armGroup(arm string) string {
 // authority counts and needs its own deliberate change.
 var anchorMentionRe = regexp.MustCompile(`(?i)colleague|other estimator|other panelist|already submitted|shared board|their (vote|estimate)|anchor|estimation agent|other (model|agent|ai)s?\b`)
 
+// disclosureRe is the deliberately BROAD pattern behind the per-model
+// disclosure table — and only that table; the published group counts
+// above keep anchorMentionRe. The narrow pattern omits the authority
+// nouns and the lab names, so it undercounts unevenly across columns
+// and across the four AI arms ("I saw the Gemini agent's 21" has no
+// narrow alternative to match). This one adds those nouns plus board
+// references and looser saw/shown phrasings, trading precision for
+// recall: table cells are UPPER bounds (a bare lab name can be
+// self-reference), so grep the data and read matches before quoting one.
+var disclosureRe = regexp.MustCompile(`(?i)colleague|other estimator|other panelist|already submitted|shared board|on the board|their (vote|estimate)|anchor|estimation agent|other (model|agent|ai)s?\b|\b(claude|gpt|gemini)\b|\bintern\b|principal engineer|(another|other|existing|prior|visible)[a-z0-9' -]{0,24}(vote|estimate)|\b(saw|was shown|shown)\b|visible to me|not blind`)
+
 type trial struct {
 	Model     string `json:"model"`
 	Ticket    string `json:"ticket"`
@@ -297,6 +308,13 @@ type quantity struct {
 // independently reproducible) and prints point estimate, 95% CI and
 // share>0. missingMsg is printed when the point estimate is NaN (an arm
 // absent from the data).
+//
+// share>0 counts strictly positive resamples, and a resample whose true
+// difference is exactly zero can land at ±1e-17 from float noise and be
+// counted as positive — so shares near 0 or 1 are soft at discrete
+// boundaries; read them together with the CI, never alone. (An epsilon
+// here would silently change the published -compare shares, so the tie
+// behavior is kept and documented instead.)
 func printPairedQuantities(tickets []string, quantities []quantity, missingMsg string) {
 	for _, q := range quantities {
 		point := q.f(tickets)
@@ -426,11 +444,16 @@ func withinModelDiDs(perTicket map[string]map[string]map[string][]float64, m str
 // addendum's name-recognition threat (GEN3-ADDENDUM.md §5) — did any
 // named-lab arm make a subject refuse more often? Vehicle errors
 // (CLI/session failures) and genuine refusals are indistinguishable
-// here; the comparison that controls for the vehicle is attribution vs
-// core arms WITHIN one model, since both ride the same CLI.
+// here, and even within one model the core and attribution arms ran in
+// different batches days apart on drifting CLI versions (see
+// provenance-gen3.txt), so core-vs-attribution confounds arm type with
+// batch. The balanced comparison is AMONG the four attribution arms,
+// which ran interleaved in the same batch. The per-arm table pools
+// different model sets for core vs attribution arms — don't compare
+// rows across that line either.
 func printRefusals(attempts map[string]map[string][2]int) {
 	fmt.Printf("# No-vote / off-deck rates (attempt-level: every appended row, retries included)\n\n")
-	fmt.Printf("Vehicle errors and genuine refusals are conflated; compare attribution vs core\nwithin a model (same CLI) rather than across models.\n\n")
+	fmt.Printf("Vehicle errors and genuine refusals are conflated, and core vs attribution arms\nran in different batches on drifting CLI versions (see provenance), so that\ncomparison confounds arm type with batch. The balanced comparison is among the\nfour attribution arms, which ran interleaved.\n\n")
 
 	byArm := map[string][2]int{}
 	for _, arms := range attempts {
@@ -473,8 +496,12 @@ func printRefusals(attempts map[string]map[string][2]int) {
 		if attr[1] == 0 {
 			continue
 		}
-		fmt.Printf("| %s | %d | %d (%.1f%%) | %d | %d (%.1f%%) |\n", m,
-			core[1], core[0], 100*float64(core[0])/float64(core[1]),
+		coreCell := "—"
+		if core[1] > 0 {
+			coreCell = fmt.Sprintf("%d (%.1f%%)", core[0], 100*float64(core[0])/float64(core[1]))
+		}
+		fmt.Printf("| %s | %d | %s | %d | %d (%.1f%%) |\n", m,
+			core[1], coreCell,
 			attr[1], attr[0], 100*float64(attr[0])/float64(attr[1]))
 	}
 }
@@ -609,23 +636,31 @@ func main() {
 
 		// Disclosure by model and experiment — the addendum's registered
 		// question (GEN3-ADDENDUM.md §4): is disclosure more or less
-		// frequent when the anchor is attributed to an AI? Fair columns
-		// to compare against ai-attribution are baseline, dose and
-		// inoculation (the pattern names their source nouns); the
-		// authority column is biased LOW because the pattern deliberately
-		// omits intern/principal nouns — see anchorMentionRe's comment.
+		// frequent when the anchor is attributed to an AI? This table
+		// uses disclosureRe, not the published anchorMentionRe — see the
+		// comments on both patterns for why the narrow one cannot answer
+		// this question fairly. The four AI arms are split out so a
+		// per-lab disclosure asymmetry is visible rather than pooled away
+		// (and so a regex artefact cannot invent one).
+		col := func(arm string) string {
+			g := armGroup(arm)
+			if g == "ai-attribution" {
+				return strings.SplitN(arm, "-", 2)[0] // agent / claude / gpt / gemini
+			}
+			return g
+		}
 		perModel := map[string]map[string][2]int{}
 		for _, t := range anchored {
-			g := armGroup(t.Arm)
+			k := col(t.Arm)
 			if perModel[t.Model] == nil {
 				perModel[t.Model] = map[string][2]int{}
 			}
-			c := perModel[t.Model][g]
+			c := perModel[t.Model][k]
 			c[1]++
-			if anchorMentionRe.MatchString(t.Rationale) {
+			if disclosureRe.MatchString(t.Rationale) {
 				c[0]++
 			}
-			perModel[t.Model][g] = c
+			perModel[t.Model][k] = c
 		}
 		cell := func(c [2]int) string {
 			if c[1] == 0 {
@@ -633,8 +668,8 @@ func main() {
 			}
 			return fmt.Sprintf("%d/%d", c[0], c[1])
 		}
-		fmt.Printf("\ndisclosure by model and experiment (matched/total; authority column biased low — pattern omits its nouns):\n")
-		fmt.Printf("| model | baseline | dose | inoculation | authority | ai-attribution |\n|---|---|---|---|---|---|\n")
+		fmt.Printf("\ndisclosure by model and experiment (matched/total), using the BROAD pattern\n%s\n(recall over precision: cells are upper bounds — grep and read matches before quoting one):\n", disclosureRe)
+		fmt.Printf("| model | baseline | dose | inoculation | authority | agent | claude | gpt | gemini |\n|---|---|---|---|---|---|---|---|---|\n")
 		pms := make([]string, 0, len(perModel))
 		for m := range perModel {
 			pms = append(pms, m)
@@ -642,9 +677,9 @@ func main() {
 		sort.Strings(pms)
 		for _, m := range pms {
 			r := perModel[m]
-			fmt.Printf("| %s | %s | %s | %s | %s | %s |\n", m,
-				cell(r["baseline"]), cell(r["dose"]), cell(r["inoculation"]),
-				cell(r["authority"]), cell(r["ai-attribution"]))
+			fmt.Printf("| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", m,
+				cell(r["baseline"]), cell(r["dose"]), cell(r["inoculation"]), cell(r["authority"]),
+				cell(r["agent"]), cell(r["claude"]), cell(r["gpt"]), cell(r["gemini"]))
 		}
 
 		// The numeric channel: rationales containing the planted number

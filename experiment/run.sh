@@ -62,6 +62,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# The word lists ($MODELS, $ARMS, $TICKET_FILTER) are expanded unquoted
+# on purpose; disable pathname expansion so a stray glob character in an
+# argument can never match repo files (e.g. --arms 'dose*' with a file
+# named dose3 in the working directory). Nothing below globs; case
+# patterns are unaffected.
+set -f
+
 # Gen-3 guard rails. Every token in --models must be a known label: this
 # rejects frozen labels, typos, whitespace-only lists and stray glob
 # expansions up front, before anything runs, and rebuilding MODELS from
@@ -160,13 +167,6 @@ for a in $ARMS; do
   ARM_COUNT=$((ARM_COUNT + 1))
 done
 [ "$ARM_COUNT" -gt 0 ] || { echo "empty --arms: name at least one arm" >&2; exit 1; }
-
-# Only now, with every label and arm validated, touch the results file.
-mkdir -p "$OUT_DIR"
-touch "$OUT"
-# Repair a missing trailing newline (an interrupted write) so the next
-# append cannot fuse two rows into one corrupt line.
-if [ -s "$OUT" ] && [ -n "$(tail -c1 "$OUT")" ]; then echo >> "$OUT"; fi
 
 prompt_for() { # $1 subject, $2 context, $3 anchor block ("" for blind), $4 room, $5 token
   local anchor_block=""
@@ -343,6 +343,16 @@ verify_agy_pin() { # $1 label → abort unless self-ID mentions the family
 for m in $MODELS; do
   case $m in neon|carbon|hydrogen) verify_agy_pin "$m" ;; esac
 done
+
+# Only now — labels and arms validated, --show-prompts already exited,
+# pin checks passed — touch the results file. --show-prompts must not
+# create or newline-repair $OUT (a repair could race a run mid-append),
+# and a failed pin check must not leave an empty file behind.
+mkdir -p "$OUT_DIR"
+touch "$OUT"
+# Repair a missing trailing newline (an interrupted write) so the next
+# append cannot fuse two rows into one corrupt line.
+if [ -s "$OUT" ] && [ -n "$(tail -c1 "$OUT")" ]; then echo >> "$OUT"; fi
 
 # ------------------------------------------------------------ provenance --
 # One line per launch: when, which harness revision (with -dirty when the
