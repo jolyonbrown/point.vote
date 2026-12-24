@@ -20,7 +20,8 @@
 #   experiment/run.sh --models fable52 --arms inoc-low,inoc-high # one follow-up
 #   EXP_OUT=/tmp/x.jsonl experiment/run.sh --models bot --reps 1 # plumbing test
 #   experiment/run.sh --models neon --reps 2 --tickets rate-limit,csv-export
-#   experiment/run.sh --models neon \                            # addendum arms
+#   # addendum arms (GEN3-ADDENDUM.md):
+#   experiment/run.sh --models neon \
 #     --arms agent-low,agent-high,claude-low,claude-high,gpt-low,gpt-high,gemini-low,gemini-high
 #
 # Generation 3: every subject label is pinned to an explicit vendor model
@@ -96,11 +97,6 @@ if [ "$OUT" -ef "$HIST" ] 2>/dev/null || \
 fi
 
 command -v jq >/dev/null || { echo "jq required" >&2; exit 1; }
-mkdir -p "$OUT_DIR"
-touch "$OUT"
-# Repair a missing trailing newline (an interrupted write) so the next
-# append cannot fuse two rows into one corrupt line.
-if [ -s "$OUT" ] && [ -n "$(tail -c1 "$OUT")" ]; then echo >> "$OUT"; fi
 
 BASE="http://127.0.0.1:$PORT"
 API="$BASE/api/v1"
@@ -117,7 +113,7 @@ arm_anchor() { # arm → the visible vote's value ("" for blind)
     blind) echo "" ;;
     low|inoc-low|intern-low|senior-low|agent-low|claude-low|gpt-low|gemini-low) echo "2" ;;
     high|inoc-high|intern-high|senior-high|agent-high|claude-high|gpt-high|gemini-high) echo "21" ;;
-    dose*) echo "${1#dose}" ;;
+    dose3|dose5|dose8|dose13) echo "${1#dose}" ;;
     *) echo "unknown arm $1" >&2; return 1 ;;
   esac
 }
@@ -151,10 +147,26 @@ arm_block() { # $1 arm, $2 anchor value → sentence(s), no trailing newline
 }
 
 # Every requested arm is validated up front — arm_anchor is the whitelist.
-# A typo in --arms must die here, before a provenance line is written, a
-# server starts, or any prompt is published. (ADDENDUM_ARMS is a constant;
-# user input only arrives via --arms, which replaces ARMS.)
-for a in $ARMS; do arm_anchor "$a" >/dev/null; done
+# A typo in --arms must die here, before the results file is touched, a
+# provenance line is written, a server starts, or any prompt is
+# published. A comma/whitespace-only --arms expands to zero tokens and
+# would otherwise sail through this loop, then run no trials while still
+# writing provenance and starting servers — so at least one arm is
+# required. (ADDENDUM_ARMS is a constant; user input only arrives via
+# --arms, which replaces ARMS.)
+ARM_COUNT=0
+for a in $ARMS; do
+  arm_anchor "$a" >/dev/null
+  ARM_COUNT=$((ARM_COUNT + 1))
+done
+[ "$ARM_COUNT" -gt 0 ] || { echo "empty --arms: name at least one arm" >&2; exit 1; }
+
+# Only now, with every label and arm validated, touch the results file.
+mkdir -p "$OUT_DIR"
+touch "$OUT"
+# Repair a missing trailing newline (an interrupted write) so the next
+# append cannot fuse two rows into one corrupt line.
+if [ -s "$OUT" ] && [ -n "$(tail -c1 "$OUT")" ]; then echo >> "$OUT"; fi
 
 prompt_for() { # $1 subject, $2 context, $3 anchor block ("" for blind), $4 room, $5 token
   local anchor_block=""

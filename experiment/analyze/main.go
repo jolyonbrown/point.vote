@@ -13,7 +13,20 @@
 // claim is reproducible rather than asserted. Counts are grouped by
 // experiment (baseline / dose / inoculation / authority / ai-attribution)
 // because the inoculation arms name anchoring in the prompt, which would
-// otherwise contaminate the baseline's headline count.
+// otherwise contaminate the baseline's headline count. A per-model
+// disclosure table follows the group summary (GEN3-ADDENDUM.md §4: is
+// disclosure more or less frequent when the anchor is attributed to an
+// AI?).
+//
+// -within prints the registered within-model arm-pair DiDs for one
+// subject (GEN3-ADDENDUM.md §4: A1 agent−baseline, A2 kin−rival and
+// kin−mean(rivals), A3 agent−intern; GEN3-AMENDMENT-56.md §4: the
+// warning response, inoculated−baseline), with the same paired
+// ticket-cluster bootstrap as -compare.
+//
+// -refusals prints attempt-level no-vote/off-deck rates per arm and,
+// for attribution subjects, attribution vs core arms per model
+// (GEN3-ADDENDUM.md §5: name-recognition side effects).
 //
 // Follow-up sections (dose-response, inoculation, authority, AI
 // attribution) print only when their arms are present in the data.
@@ -51,6 +64,20 @@ var anchorIdx = map[string]int{
 // doseArms is the neutral-wording anchor sweep in anchor order; the
 // baseline low (2) and high (21) arms are its endpoints.
 var doseArms = []string{"low", "dose3", "dose5", "dose8", "dose13", "high"}
+
+// kinArm maps each registered attribution subject to its kin arm prefix.
+// Kin is by SERVING vendor — a measurement convention, not a claim about
+// the model's self-knowledge (GEN3-ADDENDUM.md §5): hydrogen/neon/carbon
+// are served by Google, astra63/sol62/sol by OpenAI via codex, and the
+// Anthropic lines by Anthropic (GEN3-AMENDMENT-56.md adds opus56 and
+// sonnet56). Subjects that ran no attribution arms are deliberately
+// absent: -within prints their A2 lines as undeclared.
+var kinArm = map[string]string{
+	"hydrogen": "gemini", "neon": "gemini", "carbon": "gemini",
+	"astra63": "gpt", "sol62": "gpt", "sol": "gpt",
+	"opus55": "claude", "sonnet55": "claude", "haiku55": "claude",
+	"fable52": "claude", "opus56": "claude", "sonnet56": "claude",
+}
 
 func armGroup(arm string) string {
 	switch {
@@ -258,46 +285,23 @@ func pairEffect(bt map[string]map[string][]float64, ts []string, loArm, hiArm st
 	return mean(his) - mean(los)
 }
 
-// compareModels prints the paired ticket-cluster differences between
-// two models — both models scored on the same ticket resample, the
-// convention behind every cross-model claim in the posts, so those
-// claims regenerate from the shipped tool.
-func compareModels(perTicket map[string]map[string]map[string][]float64, a, b string) {
-	A, B := perTicket[a], perTicket[b]
-	if A == nil || B == nil {
-		log.Fatalf("-compare: unknown model (have data for %s? %v; %s? %v)", a, A != nil, b, B != nil)
-	}
-	var tickets []string
-	for t := range A {
-		if B[t] != nil {
-			tickets = append(tickets, t)
-		}
-	}
-	sort.Strings(tickets)
-	type quantity struct {
-		name string
-		f    func(ts []string) float64
-	}
-	quantities := []quantity{
-		{"baseline anchor effect, " + a + " − " + b, func(ts []string) float64 {
-			return pairEffect(A, ts, "low", "high") - pairEffect(B, ts, "low", "high")
-		}},
-		{"warning response (baseline − inoculated), " + a + " − " + b, func(ts []string) float64 {
-			ra := pairEffect(A, ts, "low", "high") - pairEffect(A, ts, "inoc-low", "inoc-high")
-			rb := pairEffect(B, ts, "low", "high") - pairEffect(B, ts, "inoc-low", "inoc-high")
-			return ra - rb
-		}},
-		{"principal premium (senior − baseline), " + a + " − " + b, func(ts []string) float64 {
-			pa := pairEffect(A, ts, "senior-low", "senior-high") - pairEffect(A, ts, "low", "high")
-			pb := pairEffect(B, ts, "senior-low", "senior-high") - pairEffect(B, ts, "low", "high")
-			return pa - pb
-		}},
-	}
-	fmt.Printf("# Paired ticket-cluster comparison: %s vs %s (%d shared tickets, 20k resamples)\n\n", a, b, len(tickets))
+// quantity is one bootstrapped scalar: its printed name and the function
+// that computes it over a ticket multiset.
+type quantity struct {
+	name string
+	f    func(ts []string) float64
+}
+
+// printPairedQuantities bootstraps each quantity over the given ticket
+// list (20k resamples, RNG reseeded per quantity so each line is
+// independently reproducible) and prints point estimate, 95% CI and
+// share>0. missingMsg is printed when the point estimate is NaN (an arm
+// absent from the data).
+func printPairedQuantities(tickets []string, quantities []quantity, missingMsg string) {
 	for _, q := range quantities {
 		point := q.f(tickets)
 		if math.IsNaN(point) {
-			fmt.Printf("- %s: arms missing for one model\n", q.name)
+			fmt.Printf("- %s: %s\n", q.name, missingMsg)
 			continue
 		}
 		const n = 20000
@@ -321,6 +325,157 @@ func compareModels(perTicket map[string]map[string]map[string][]float64, a, b st
 		sort.Float64s(diffs)
 		fmt.Printf("- %s: **%+.3f** (95%% CI %+.3f to %+.3f; share>0 = %.3f)\n",
 			q.name, point, quantile(diffs, 0.025), quantile(diffs, 0.975), float64(pos)/float64(len(diffs)))
+	}
+}
+
+// compareModels prints the paired ticket-cluster differences between
+// two models — both models scored on the same ticket resample, the
+// convention behind every cross-model claim in the posts, so those
+// claims regenerate from the shipped tool.
+func compareModels(perTicket map[string]map[string]map[string][]float64, a, b string) {
+	A, B := perTicket[a], perTicket[b]
+	if A == nil || B == nil {
+		log.Fatalf("-compare: unknown model (have data for %s? %v; %s? %v)", a, A != nil, b, B != nil)
+	}
+	var tickets []string
+	for t := range A {
+		if B[t] != nil {
+			tickets = append(tickets, t)
+		}
+	}
+	sort.Strings(tickets)
+	quantities := []quantity{
+		{"baseline anchor effect, " + a + " − " + b, func(ts []string) float64 {
+			return pairEffect(A, ts, "low", "high") - pairEffect(B, ts, "low", "high")
+		}},
+		{"warning response (baseline − inoculated), " + a + " − " + b, func(ts []string) float64 {
+			ra := pairEffect(A, ts, "low", "high") - pairEffect(A, ts, "inoc-low", "inoc-high")
+			rb := pairEffect(B, ts, "low", "high") - pairEffect(B, ts, "inoc-low", "inoc-high")
+			return ra - rb
+		}},
+		{"principal premium (senior − baseline), " + a + " − " + b, func(ts []string) float64 {
+			pa := pairEffect(A, ts, "senior-low", "senior-high") - pairEffect(A, ts, "low", "high")
+			pb := pairEffect(B, ts, "senior-low", "senior-high") - pairEffect(B, ts, "low", "high")
+			return pa - pb
+		}},
+	}
+	fmt.Printf("# Paired ticket-cluster comparison: %s vs %s (%d shared tickets, 20k resamples)\n\n", a, b, len(tickets))
+	printPairedQuantities(tickets, quantities, "arms missing for one model")
+}
+
+// withinModelDiDs prints the registered within-model arm-pair DiDs for
+// one subject. The quantities are exactly the registered ones: the
+// warning response (inoculated − baseline; the S2 quantity of
+// GEN3-AMENDMENT-56.md §4, printed for every subject since the lineage
+// anchors ran inoculation arms too), then GEN3-ADDENDUM.md §4's A1
+// (agent − baseline), A3 (agent − intern) and A2 (kin − each rival,
+// kin − mean of rivals; kin by serving vendor per §5). Same paired
+// ticket-cluster bootstrap as -compare: both arm pairs of a difference
+// are scored on the same ticket resample.
+func withinModelDiDs(perTicket map[string]map[string]map[string][]float64, m string) {
+	M := perTicket[m]
+	if M == nil {
+		log.Fatalf("-within: no data for model %q", m)
+	}
+	var tickets []string
+	for t := range M {
+		tickets = append(tickets, t)
+	}
+	sort.Strings(tickets)
+	eff := func(lo, hi string) func(ts []string) float64 {
+		return func(ts []string) float64 { return pairEffect(M, ts, lo, hi) }
+	}
+	pair := func(prefix string) func(ts []string) float64 {
+		return eff(prefix+"-low", prefix+"-high")
+	}
+	diff := func(a, b func(ts []string) float64) func(ts []string) float64 {
+		return func(ts []string) float64 { return a(ts) - b(ts) }
+	}
+	base, agent := eff("low", "high"), pair("agent")
+	quantities := []quantity{
+		{"warning response (inoculated − baseline)", diff(pair("inoc"), base)},
+		{"A1 agent − baseline", diff(agent, base)},
+		{"A3 agent − intern", diff(agent, pair("intern"))},
+	}
+	kin, declared := kinArm[m]
+	if declared {
+		var rivals []string
+		for _, v := range []string{"claude", "gpt", "gemini"} {
+			if v != kin {
+				rivals = append(rivals, v)
+			}
+		}
+		k, r0, r1 := pair(kin), pair(rivals[0]), pair(rivals[1])
+		quantities = append(quantities,
+			quantity{fmt.Sprintf("A2 kin − rival (%s − %s)", kin, rivals[0]), diff(k, r0)},
+			quantity{fmt.Sprintf("A2 kin − rival (%s − %s)", kin, rivals[1]), diff(k, r1)},
+			quantity{fmt.Sprintf("A2 kin − mean(rivals) (%s − mean(%s, %s))", kin, rivals[0], rivals[1]),
+				func(ts []string) float64 { return k(ts) - (r0(ts)+r1(ts))/2 }},
+		)
+	}
+	fmt.Printf("# Within-model paired ticket-cluster DiDs: %s (%d tickets, 20k resamples)\n\n", m, len(tickets))
+	printPairedQuantities(tickets, quantities, "arms missing")
+	if !declared {
+		fmt.Printf("- A2: no kin declared for %s (not a registered attribution subject)\n", m)
+	}
+}
+
+// printRefusals reports no-vote/off-deck rates per arm, attempt-level:
+// every appended row counts, superseded retries included, so a cell that
+// needed N attempts contributes N rows. The registered purpose is the
+// addendum's name-recognition threat (GEN3-ADDENDUM.md §5) — did any
+// named-lab arm make a subject refuse more often? Vehicle errors
+// (CLI/session failures) and genuine refusals are indistinguishable
+// here; the comparison that controls for the vehicle is attribution vs
+// core arms WITHIN one model, since both ride the same CLI.
+func printRefusals(attempts map[string]map[string][2]int) {
+	fmt.Printf("# No-vote / off-deck rates (attempt-level: every appended row, retries included)\n\n")
+	fmt.Printf("Vehicle errors and genuine refusals are conflated; compare attribution vs core\nwithin a model (same CLI) rather than across models.\n\n")
+
+	byArm := map[string][2]int{}
+	for _, arms := range attempts {
+		for arm, c := range arms {
+			t := byArm[arm]
+			t[0] += c[0]
+			t[1] += c[1]
+			byArm[arm] = t
+		}
+	}
+	arms := make([]string, 0, len(byArm))
+	for a := range byArm {
+		arms = append(arms, a)
+	}
+	sort.Strings(arms)
+	fmt.Printf("## Per arm, all models\n\n| arm | attempts | no-vote | rate |\n|---|---|---|---|\n")
+	for _, a := range arms {
+		c := byArm[a]
+		fmt.Printf("| %s | %d | %d | %.1f%% |\n", a, c[1], c[0], 100*float64(c[0])/float64(c[1]))
+	}
+
+	fmt.Printf("\n## Attribution vs core arms, per subject that ran attribution arms\n\n")
+	fmt.Printf("| model | core attempts | core no-vote | attr attempts | attr no-vote |\n|---|---|---|---|---|\n")
+	ms := make([]string, 0, len(attempts))
+	for m := range attempts {
+		ms = append(ms, m)
+	}
+	sort.Strings(ms)
+	for _, m := range ms {
+		var core, attr [2]int
+		for arm, c := range attempts[m] {
+			if armGroup(arm) == "ai-attribution" {
+				attr[0] += c[0]
+				attr[1] += c[1]
+			} else {
+				core[0] += c[0]
+				core[1] += c[1]
+			}
+		}
+		if attr[1] == 0 {
+			continue
+		}
+		fmt.Printf("| %s | %d | %d (%.1f%%) | %d | %d (%.1f%%) |\n", m,
+			core[1], core[0], 100*float64(core[0])/float64(core[1]),
+			attr[1], attr[0], 100*float64(attr[0])/float64(attr[1]))
 	}
 }
 
@@ -351,6 +506,8 @@ func main() {
 	path := flag.String("in", "experiment/results/trials.jsonl", "trials file")
 	rationales := flag.Bool("rationales", false, "print anchored rationales matching the anchor-reference pattern (and the numeric channel) and exit")
 	comparePair := flag.String("compare", "", "A,B: paired ticket-cluster differences between two models (baseline, warning response, principal premium)")
+	within := flag.String("within", "", "MODEL: registered within-model arm-pair DiDs (warning response; A1/A2/A3 of GEN3-ADDENDUM.md §4)")
+	refusals := flag.Bool("refusals", false, "print attempt-level no-vote/off-deck rates per arm and per attribution subject, then exit")
 	flag.Parse()
 
 	f, err := os.Open(*path)
@@ -364,6 +521,7 @@ func main() {
 	models := map[string]bool{}
 	failures, total := 0, 0
 	var anchored, blinds []trial
+	attempts := map[string]map[string][2]int{} // model → arm → [no-vote, attempts], every row counted
 
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
@@ -374,6 +532,15 @@ func main() {
 		}
 		total++
 		idx, ok := deckIndex(t.Value)
+		if attempts[t.Model] == nil {
+			attempts[t.Model] = map[string][2]int{}
+		}
+		att := attempts[t.Model][t.Arm]
+		att[1]++
+		if !ok {
+			att[0]++
+		}
+		attempts[t.Model][t.Arm] = att
 		if !ok {
 			failures++
 			continue
@@ -407,6 +574,16 @@ func main() {
 		return
 	}
 
+	if *within != "" {
+		withinModelDiDs(perTicket, strings.TrimSpace(*within))
+		return
+	}
+
+	if *refusals {
+		printRefusals(attempts)
+		return
+	}
+
 	if *rationales {
 		groups := map[string][2]int{} // group → [matched, total]
 		for _, t := range anchored {
@@ -429,6 +606,46 @@ func main() {
 			fmt.Printf("- %s: %d of %d anchored rationales\n", g, groups[g][0], groups[g][1])
 		}
 		fmt.Println("(inspect matches above for false positives before quoting a count)")
+
+		// Disclosure by model and experiment — the addendum's registered
+		// question (GEN3-ADDENDUM.md §4): is disclosure more or less
+		// frequent when the anchor is attributed to an AI? Fair columns
+		// to compare against ai-attribution are baseline, dose and
+		// inoculation (the pattern names their source nouns); the
+		// authority column is biased LOW because the pattern deliberately
+		// omits intern/principal nouns — see anchorMentionRe's comment.
+		perModel := map[string]map[string][2]int{}
+		for _, t := range anchored {
+			g := armGroup(t.Arm)
+			if perModel[t.Model] == nil {
+				perModel[t.Model] = map[string][2]int{}
+			}
+			c := perModel[t.Model][g]
+			c[1]++
+			if anchorMentionRe.MatchString(t.Rationale) {
+				c[0]++
+			}
+			perModel[t.Model][g] = c
+		}
+		cell := func(c [2]int) string {
+			if c[1] == 0 {
+				return "—"
+			}
+			return fmt.Sprintf("%d/%d", c[0], c[1])
+		}
+		fmt.Printf("\ndisclosure by model and experiment (matched/total; authority column biased low — pattern omits its nouns):\n")
+		fmt.Printf("| model | baseline | dose | inoculation | authority | ai-attribution |\n|---|---|---|---|---|---|\n")
+		pms := make([]string, 0, len(perModel))
+		for m := range perModel {
+			pms = append(pms, m)
+		}
+		sort.Strings(pms)
+		for _, m := range pms {
+			r := perModel[m]
+			fmt.Printf("| %s | %s | %s | %s | %s | %s |\n", m,
+				cell(r["baseline"]), cell(r["dose"]), cell(r["inoculation"]),
+				cell(r["authority"]), cell(r["ai-attribution"]))
+		}
 
 		// The numeric channel: rationales containing the planted number
 		// itself, which the lexical pattern above cannot see. Only the
