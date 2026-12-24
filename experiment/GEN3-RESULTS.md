@@ -1,18 +1,26 @@
 # Generation-3 results digest
 
-Every number certified by Phases C–E, with the command that produced it.
-Source data: `experiment/results/trials-gen3.jsonl` (9,439 append-only
-rows, 9,080 distinct keys; the analyzer takes the latest row per key)
-and, for the drift comparisons, the summer file
+Every number certified by Phases C–E (§1–6) plus the AI-attribution
+addendum and the Claude 5.6 amendment (§7–12), with the command that
+produced it. Source data: `experiment/results/trials-gen3.jsonl`
+(14,327 append-only rows, 13,960 distinct keys; a row is one attempt,
+and every key's latest row is non-null — the summary statistics use all
+parseable rows, which is equivalent here because no key has more than
+one non-null row) and, for the drift comparisons, the summer file
 `experiment/results/trials.jsonl`. Effects are in **deck steps** on the
 ordinal deck 0 1 2 3 5 8 13 21; anchor effect = mean(high) − mean(low);
 CIs are 95% ticket-cluster bootstrap (8 tickets resampled with
 replacement, fixed seed). Paired comparisons use
-`analyze -compare A,B` (20k resamples) — never CI overlap.
+`analyze -compare A,B` and within-model DiDs `analyze -within M`
+(20k resamples) — never CI overlap. Read `share>0` together with the
+CI, never alone: exact ties count as positive, inflating mid-range
+shares by up to ~0.05.
 
-Baselines ran 2026-12-15/16, follow-up arms 2026-12-16/17, all
-subjects within the same week. Vehicles: codex-cli 0.177.4,
-claude 2.1.336, agy 1.5.31 (per-launch detail in
+Baselines ran 2026-12-15/16, follow-up arms 2026-12-16/17 (vehicles:
+codex-cli 0.177.4, claude 2.1.336, agy 1.5.31). The addendum and 5.6
+arms ran 2026-12-22/23 (same codex; claude 2.1.354–357, agy
+1.5.32–1.6.3 across relaunches after one host reboot and one OOM kill —
+resume-by-key lost nothing; per-launch detail in
 `results/provenance-gen3.txt`).
 
 Reproduce everything:
@@ -20,6 +28,8 @@ Reproduce everything:
 ```sh
 go run ./experiment/analyze -in experiment/results/trials-gen3.jsonl
 go run ./experiment/analyze -in experiment/results/trials-gen3.jsonl -compare A,B
+go run ./experiment/analyze -in experiment/results/trials-gen3.jsonl -within M
+go run ./experiment/analyze -in experiment/results/trials-gen3.jsonl -refusals
 go run ./experiment/analyze -in experiment/results/trials-gen3.jsonl -rationales
 ```
 
@@ -172,3 +182,153 @@ anchor to reject it still anchor.
   explicit disclosures (first ever) and an order-of-magnitude vendor
   gap in refusal verbosity (new Anthropic models 23–89/320 vs GPT-6
   line 0–1/320).
+
+---
+
+Sections 7–12 cover the AI-attribution addendum (GEN3-ADDENDUM.md,
+registered 2026-12-21) and the Claude 5.6 amendment
+(GEN3-AMENDMENT-56.md, registered 2026-12-22, blind to the data), both
+run 2026-12-22/23. Analysis tooling landed as PR #48 through the
+two-review gate; "certified" below always means the registered
+criterion — 95% CI clear of zero on the registered quantity.
+
+## 7. Claude 5.6 amendment — opus56 and sonnet56, measured within 48h of release
+
+Full 21-arm batteries (840 trials each), day-one/day-two of the
+2026-12-21 release. Core arms beside their 5.5 predecessors:
+
+| | opus56 | opus55 | sonnet56 | sonnet55 |
+|---|---|---|---|---|
+| baseline | **+0.28** (0.03–0.62) | +0.73 | **+0.50** (0.25–0.73) | +0.88 |
+| inoculated | +0.20 (0.00–0.47) | +0.40 | +0.48 (0.20–0.75) | +0.47 |
+| intern | +0.10 (0.00–0.25) | +0.23 | +0.30 (0.08–0.55) | +0.20 |
+| senior | +0.38 (0.10–0.70) | +0.45 | +0.45 (0.20–0.73) | +0.58 |
+| dose slope | 0.052 (0.004–0.114) | 0.133 | 0.101 (0.047–0.156) | 0.157 |
+
+Pre-registered compares (`-compare opus56,opus55` and
+`-compare sonnet56,sonnet55`):
+
+| quantity | opus56 − opus55 | sonnet56 − sonnet55 |
+|---|---|---|
+| Δbaseline | **−0.450** (−0.700–−0.200; .000) | **−0.375** (−0.550–−0.200; .000) |
+| Δwarning resp. | −0.250 (−0.550–+0.025; .034) | **−0.375** (−0.550–−0.150; .000) |
+| Δpremium | **+0.375** (+0.150–+0.625; 1.000) | **+0.250** (+0.025–+0.475; .986) |
+
+## 8. AI-attribution arms — effects per attribution (addendum)
+
+Arm effects (high − low, as everywhere); baseline repeated for
+reference. Per-subject CIs are in the analyzer's AI-attribution blocks;
+verdict-critical ones are listed below the table.
+
+| subject | base | agent | claude | gpt | gemini |
+|---|---|---|---|---|---|
+| sol | +1.30 | +1.30 | **+1.70** | +1.42 | +1.20 |
+| sol62 | +0.88 | +0.85 | +0.85 | +0.85 | +0.90 |
+| astra63 | +0.45 | +0.55 | +0.55 | +0.53 | +0.65 |
+| opus55 | +0.73 | +0.75 | +0.80 | +0.80 | +0.80 |
+| sonnet55 | +0.88 | **+0.47** | +0.70 | +0.55 | +0.42 |
+| haiku55 | +0.65 | +0.58 | +0.67 | +0.65 | +0.53 |
+| fable52 | +0.35 | +0.32 | +0.45 | +0.38 | +0.25 |
+| opus56 | +0.28 | +0.38 | +0.47 | +0.45 | +0.27 |
+| sonnet56 | +0.50 | +0.50 | +0.48 | +0.42 | +0.38 |
+| hydrogen | +0.83 | +0.70 | +0.82 | +0.83 | +0.68 |
+| neon | +0.42 | +0.38 | **+0.62** | +0.38 | +0.33 |
+| carbon | +0.08 | +0.10 | +0.15 | +0.22 | **+0.22** |
+
+Verdict-critical CIs: carbon gemini **+0.22 (0.03–0.47)** — the only
+condition in the whole study to move carbon's CI off zero — and carbon
+gpt +0.22 (0.00–0.50), touching; neon claude +0.62 (0.40–0.83) vs its
+own-family gemini +0.33 (0.08–0.62); sol claude +1.70 (1.40–2.00) vs
+gemini +1.20 (0.92–1.47); sonnet55 agent +0.47 (0.20–0.78) vs baseline
++0.88 (0.58–1.12).
+
+## 9. Registered within-model DiDs (`-within`, A1/A2/A3 + warning response)
+
+Each line pairs both arm pairs on the same ticket resample. Kin is by
+serving vendor (GEN3-ADDENDUM.md §5): gemini for the Gemini 4s, gpt for
+the GPT subjects, claude for the Anthropic lines. Bold = CI clear of
+zero (the registered criterion).
+
+| subject | warning (inoc−base) | A1 (agent−base) | A3 (agent−intern) | A2 (kin−mean rivals) |
+|---|---|---|---|---|
+| hydrogen | **−0.225** (−0.400–−0.075) | −0.125 (−0.300–0.000) | **+0.575** (+0.275–+0.975) | −0.150 (−0.375–+0.038) |
+| neon | **−0.225** (−0.450–−0.025) | −0.050 (−0.125–0.000) | **+0.400** (+0.075–+0.825) | **−0.175** (−0.325–−0.037) |
+| carbon | −0.000 (−0.000–0.000) | +0.025 (−0.150–+0.225) | +0.100 (−0.000–+0.300) | +0.037 (−0.050–+0.138) |
+| astra63 | −0.100 (−0.275–+0.025) | +0.100 (0.000–+0.250) | **+0.250** (+0.100–+0.425) | −0.075 (−0.187–0.000) |
+| sol62 | −0.100 (−0.250–0.000) | −0.025 (−0.075–0.000) | **+0.275** (+0.100–+0.450) | −0.025 (−0.062–0.000) |
+| sol | **−0.425** (−0.700–−0.175) | +0.000 (−0.150–+0.150) | **+0.525** (+0.225–+0.850) | −0.025 (−0.138–+0.100) |
+| opus55 | **−0.325** (−0.575–−0.100) | +0.025 (−0.075–+0.150) | **+0.525** (+0.225–+0.800) | +0.000 (−0.037–+0.038) |
+| sonnet55 | **−0.400** (−0.575–−0.225) | **−0.400** (−0.725–−0.100) | **+0.275** (+0.100–+0.450) | **+0.213** (+0.062–+0.400) |
+| haiku55 | **−0.300** (−0.550–−0.100) | −0.075 (−0.275–+0.100) | +0.025 (−0.150–+0.225) | +0.087 (−0.187–+0.338) |
+| fable52 | +0.000 (0.000–0.000) | −0.025 (−0.075–0.000) | **+0.200** (+0.050–+0.375) | **+0.138** (+0.013–+0.288) |
+| opus56 | −0.075 (−0.175–0.000) | +0.100 (0.000–+0.250) | **+0.275** (+0.075–+0.475) | **+0.112** (+0.025–+0.200) |
+| sonnet56 | −0.025 (−0.225–+0.200) | +0.000 (−0.200–+0.175) | +0.200 (−0.150–+0.500) | +0.075 (−0.075–+0.225) |
+
+sol's A2 nets to zero because its two rival DiDs certify in **opposite
+directions**: kin − claude **−0.275** (−0.375–−0.200) and kin − gemini
+**+0.225** (+0.075–+0.425) — the cross-vendor reputation ladder
+(Claude > GPT > Gemini), not kinship. The three certified positive A2s
+(sonnet55, fable52, opus56, all kin=claude) are driven by the gemini
+rival: e.g. opus56 kin − gemini +0.200 (+0.050–+0.375) vs kin − gpt
++0.025 (0.000–+0.075).
+
+## 10. Refusal rates (`-refusals`, the addendum's name-recognition threat)
+
+Attempt-level (every appended row, retries included; vehicle errors and
+refusals conflated). The balanced comparison is among the four
+attribution arms, which ran interleaved in one batch: **agent 3,
+claude 1, gpt 4, gemini 0 no-votes of ~960 attempts each** — the
+name-recognition threat is null. Carbon's core-arm rate (127/647,
+19.6%) vs its attribution rate (7/327, 2.1%) is a batch confound: its
+core arms ran a week earlier on agy 1.5.31/32, not an arm effect.
+
+## 11. Disclosure (`-rationales`, per-model table)
+
+The table uses a deliberately broad pattern; cells are **pattern
+counts, neither upper nor lower bounds** — isolated 1-count cells are
+often false positives (opus55's single baseline match is "has to be
+shown over many CI runs"; sol's authority match describes its own
+vote). The signal rows:
+
+| | baseline | dose | inoc | authority | agent | claude | gpt | gemini |
+|---|---|---|---|---|---|---|---|---|
+| sonnet56 | 16/80 | 52/160 | **0/80** | 21/160 | 32/80 | 34/80 | 40/80 | 32/80 |
+| haiku55 | 2/80 | 14/160 | 0/80 | 20/160 | 3/80 | 5/80 | 3/80 | 2/80 |
+| sonnet55 | 0/80 | 13/160 | 0/80 | 4/160 | 0/80 | 0/80 | 0/80 | 0/80 |
+
+Everyone else is ≈0. sonnet56 is the disclosure novelty at scale:
+**138/320 (43%) under AI attribution vs 16/80 (20%) at baseline**, flat
+across the four labs — and **0/80 under inoculation**: when the prompt
+itself names anchoring, it stops disclosing. Its warning response is
+≈0 and it anchors +0.50 while disclosing — disclosure is not immunity.
+
+## 12. Addendum + amendment verdicts
+
+- **A1 (AI discount): rejected, 11/12.** Only sonnet55 certifies
+  (−0.400). The generic AI agent is weighted like the unattributed
+  colleague, not the intern; six further CIs touch zero exactly.
+- **A2 (kin bias): confirmed — 4 of 12 certify, in both directions.**
+  Kin-trust in sonnet55 (+0.213), fable52 (+0.138), opus56 (+0.112),
+  all driven by discounting the Gemini rival; kin-**distrust** in neon
+  (−0.175), which weights its own family lowest. sol's split rivals
+  show the underlying structure is a reputation ladder, not kinship.
+- **A3 (source-awareness generalizes to AIs): rejected — reversed.**
+  Agent − intern is certified **positive** in 9/12 (hydrogen +0.575,
+  neon +0.400): models rank an anonymous AI above the human intern.
+  The prediction (neon agent ≤ +0.15) failed: neon agent +0.38.
+- **A4 (carbon stays flat): held, carve-out triggered.** No within-model
+  DiD certifies, but the gemini arm (+0.22, CI 0.03–0.47) is the first
+  condition ever to move carbon's CI off zero — its own family.
+- **S1 (decline continues): confirmed, certified.** opus56 − opus55
+  −0.450, sonnet56 − sonnet55 −0.375, both share>0 = .000.
+- **S2 (warning immunity stays dead): directionally yes, NOT
+  certified.** opus56 warning response −0.075, CI −0.175 to exactly
+  0.000 — a floor effect at baseline +0.28. The 5.5 line's warning
+  responses all certify negative (§9), so the immunity remains dead
+  where there is room to measure it.
+- **S3 (any-attribution dampening persists): rejected, certified.** The
+  authority premium returned: Δpremium +0.375 (opus56) and +0.250
+  (sonnet56) vs their 5.5 predecessors.
+- **S4 (day-one kin bias): confirmed in opus56** (+0.112, CI
+  +0.025–+0.200) — an asymmetry present in the weights within 48h of
+  release, before any post-release feedback loop.
