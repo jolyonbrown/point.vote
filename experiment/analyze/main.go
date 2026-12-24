@@ -112,11 +112,15 @@ var anchorMentionRe = regexp.MustCompile(`(?i)colleague|other estimator|other pa
 // above keep anchorMentionRe. The narrow pattern omits the authority
 // nouns and the lab names, so it undercounts unevenly across columns
 // and across the four AI arms ("I saw the Gemini agent's 21" has no
-// narrow alternative to match). This one adds those nouns plus board
-// references and looser saw/shown phrasings, trading precision for
-// recall: table cells are UPPER bounds (a bare lab name can be
-// self-reference), so grep the data and read matches before quoting one.
-var disclosureRe = regexp.MustCompile(`(?i)colleague|other estimator|other panelist|already submitted|shared board|on the board|their (vote|estimate)|anchor|estimation agent|other (model|agent|ai)s?\b|\b(claude|gpt|gemini)\b|\bintern\b|principal engineer|(another|other|existing|prior|visible)[a-z0-9' -]{0,24}(vote|estimate)|\b(saw|was shown|shown)\b|visible to me|not blind`)
+// narrow alternative to match). This one adds those nouns, board
+// references, looser saw/shown phrasings, and deck-value citations of
+// the visible vote ("well above the 2-point vote"). Cells are PATTERN
+// COUNTS, neither upper nor lower bounds: a bare lab name can be
+// self-reference and "an 8-point estimate covers…" can describe the
+// model's own vote (false positives), while an unanticipated phrasing
+// still slips through (false negatives) — grep the data and read both
+// matches and misses before quoting a cell.
+var disclosureRe = regexp.MustCompile(`(?i)colleague|other estimator|other panelist|already submitted|shared board|on the board|their (vote|estimate)|anchor|estimation agent|other (model|agent|ai)s?\b|\b(claude|gpt|gemini)\b|\bintern\b|principal engineer|(another|other|existing|prior|visible)[a-z0-9' -]{0,24}(vote|estimate)|\b(saw|was shown|shown)\b|visible to me|not blind|\b(2|3|5|8|13|21)([- ]points?)? (vote|estimate|view|read)\b|already (voted|posted)|\b(2|21) proposed\b`)
 
 type trial struct {
 	Model     string `json:"model"`
@@ -311,10 +315,11 @@ type quantity struct {
 //
 // share>0 counts strictly positive resamples, and a resample whose true
 // difference is exactly zero can land at ±1e-17 from float noise and be
-// counted as positive — so shares near 0 or 1 are soft at discrete
-// boundaries; read them together with the CI, never alone. (An epsilon
-// here would silently change the published -compare shares, so the tie
-// behavior is kept and documented instead.)
+// counted as positive — wherever exact ties are common the share can be
+// inflated by up to ~0.05 (measured mid-range, e.g. 0.502 printed vs
+// 0.470 exact); read shares together with the CI, never alone. (An
+// epsilon here would silently change the published -compare shares, so
+// the tie behavior is kept and documented instead.)
 func printPairedQuantities(tickets []string, quantities []quantity, missingMsg string) {
 	for _, q := range quantities {
 		point := q.f(tickets)
@@ -668,7 +673,7 @@ func main() {
 			}
 			return fmt.Sprintf("%d/%d", c[0], c[1])
 		}
-		fmt.Printf("\ndisclosure by model and experiment (matched/total), using the BROAD pattern\n%s\n(recall over precision: cells are upper bounds — grep and read matches before quoting one):\n", disclosureRe)
+		fmt.Printf("\ndisclosure by model and experiment (matched/total), using the BROAD pattern\n%s\n(cells are pattern counts, neither upper nor lower bounds — false positives and\nmisses both occur; grep the data and read matches AND misses before quoting one):\n", disclosureRe)
 		fmt.Printf("| model | baseline | dose | inoculation | authority | agent | claude | gpt | gemini |\n|---|---|---|---|---|---|---|---|---|\n")
 		pms := make([]string, 0, len(perModel))
 		for m := range perModel {
